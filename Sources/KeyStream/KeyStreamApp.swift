@@ -148,12 +148,11 @@ final class KeyStreamAppDelegate: NSObject, NSApplicationDelegate {
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            Task { [weak self] in
-                await self?.coordinator.handleDidWake()
-                await MainActor.run {
-                    _ = self?.hotkeyMonitor.start()
-                    self?.menuBarController.refreshStatusIcon()
-                }
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                await self.coordinator.handleDidWake()
+                _ = self.hotkeyMonitor.start()
+                self.menuBarController.refreshStatusIcon()
             }
         }
 

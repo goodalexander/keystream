@@ -191,14 +191,14 @@ public final class HotkeyMonitor: @unchecked Sendable {
 
         let readySem = DispatchSemaphore(value: 0)
         let thread = Thread { [weak self] in
-            guard let self, let source else {
+            guard let self, let source = self.runLoopSource, let activeTap = self.eventTap else {
                 readySem.signal()
                 return
             }
             let rl = CFRunLoopGetCurrent()
             self.tapRunLoop = rl
             CFRunLoopAddSource(rl, source, .commonModes)
-            CGEvent.tapEnable(tap: tap, enable: true)
+            CGEvent.tapEnable(tap: activeTap, enable: true)
             readySem.signal()
             CFRunLoopRun()
         }
