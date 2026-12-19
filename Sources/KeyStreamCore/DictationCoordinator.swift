@@ -81,8 +81,8 @@ public actor DictationCoordinator {
     private let clipboard: any ClipboardWriting
     private let permissions: any PermissionsChecking
     private let keyStatePoller: any KeyStatePolling
-    public let history: SessionHistory
-    public let ringBuffer: LockedPCMRingBuffer
+    public nonisolated let history: SessionHistory
+    public nonisolated let ringBuffer: LockedPCMRingBuffer
 
     private var settings: KeyStreamSettings
     private var timing: CoordinatorTiming
