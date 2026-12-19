@@ -77,7 +77,7 @@ public actor MoonshineEngine: StreamingASREngine {
 
     public func removeDownloadedModel() async throws {
         await unload()
-        let dir = ModelCache.directory(for: spec, under: modelRoot)
+        let dir = try ModelCache.directory(for: spec, under: modelRoot)
         if FileManager.default.fileExists(atPath: dir.path) {
             try FileManager.default.removeItem(at: dir)
         }
@@ -88,7 +88,7 @@ public actor MoonshineEngine: StreamingASREngine {
         guard downloader.isModelPresent(root: modelRoot, spec: spec) else {
             throw ASRError.modelNotInstalled
         }
-        let modelDir = ModelCache.directory(for: spec, under: modelRoot)
+        let modelDir = try ModelCache.directory(for: spec, under: modelRoot)
         let options: [TranscriberOption] = [
             TranscriberOption(name: "decode_incomplete_lines", value: "true")
         ]
