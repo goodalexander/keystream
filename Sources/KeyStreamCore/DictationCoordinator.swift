@@ -109,7 +109,7 @@ public actor DictationCoordinator {
     private var finalizeTask: Task<Void, Never>?
 
     private let hudContinuation: AsyncStream<HUDState>.Continuation
-    public let hudStates: AsyncStream<HUDState>
+    public nonisolated(unsafe) let hudStates: AsyncStream<HUDState>
 
     private let onHistoryChanged: (@Sendable () -> Void)?
 
