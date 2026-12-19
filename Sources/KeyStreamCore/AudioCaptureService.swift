@@ -54,7 +54,7 @@ public actor MacAudioCaptureService: AudioCapturing {
     private var engine: AVAudioEngine?
     private var isCapturing: Bool = false
     private var activeDeviceID: AudioDeviceID?
-    private var configObserver: NSObjectProtocol?
+    nonisolated(unsafe) private var configObserver: NSObjectProtocol?
     private var settleTask: Task<Void, Never>?
     public private(set) var isSettlingAfterWake: Bool = false
 

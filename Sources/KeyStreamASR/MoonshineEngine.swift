@@ -17,6 +17,7 @@ public actor MoonshineEngine: StreamingASREngine {
 
     private var transcriber: Transcriber?
     private var activeStream: MoonshineVoice.Stream?
+    private var activeListener: ListenerBridge?
     private var activeSessionID: UInt64?
     private var activeRingBuffer: LockedPCMRingBuffer?
     private var transcriptContinuation: AsyncStream<PartialTranscript>.Continuation?
@@ -142,6 +143,7 @@ public actor MoonshineEngine: StreamingASREngine {
             }
             stream.addListener(bridge)
             try stream.start()
+            self.activeListener = bridge
             self.activeStream = stream
         } catch {
             teardownActiveStream()
@@ -279,6 +281,7 @@ public actor MoonshineEngine: StreamingASREngine {
             stream.close()
             activeStream = nil
         }
+        activeListener = nil
         transcriptContinuation?.finish()
         transcriptContinuation = nil
         activeSessionID = nil

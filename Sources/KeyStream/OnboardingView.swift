@@ -19,7 +19,7 @@ final class OnboardingViewModel: ObservableObject {
     private let onSelectKey: (PTTKeyBinding) -> Void
     private let onStartCaptureKey: (@escaping @Sendable (PTTKeyBinding) -> Void) -> Void
     private let onComplete: () -> Void
-    private var pollTimer: Timer?
+    nonisolated(unsafe) private var pollTimer: Timer?
 
     init(
         permissionsService: MacPermissionsService,

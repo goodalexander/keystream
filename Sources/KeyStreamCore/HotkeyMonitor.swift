@@ -247,7 +247,7 @@ public final class HotkeyMonitor: @unchecked Sendable {
             let flags = event.flags.rawValue
 
             // Interactive 1-press key binding mode in Onboarding / Settings.
-            let captureHandler: ((PTTKeyBinding) -> Void)? = stateLock.withLock { state in
+            let captureHandler: (@Sendable (PTTKeyBinding) -> Void)? = stateLock.withLock { state in
                 guard let handler = state.captureModeHandler,
                       let candidate = PTTKeyBinding.from(keyCode: keyCode),
                       HotkeyClassifier.isPTTPressed(flagsRawValue: flags, binding: candidate) else {
