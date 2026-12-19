@@ -82,10 +82,6 @@ private actor MockAudioCapture: AudioCapturing {
 
     func handleDidWake() async {}
     func availableInputDevices() async -> [AudioInputDevice] { [] }
-
-    func emit(_ event: AudioCaptureEvent) {
-        eventCallback?(event)
-    }
 }
 
 private actor MockASREngine: StreamingASREngine {
@@ -99,6 +95,7 @@ private actor MockASREngine: StreamingASREngine {
     var finalTextToReturn: String = "Hello from KeyStream."
     var throwOnFinish: Bool = false
     var samplesSeenAtFinish: Int = 0
+    var hasActiveSession: Bool = false
 
     private var activeRing: LockedPCMRingBuffer?
     private var activeContinuation: AsyncStream<PartialTranscript>.Continuation?
@@ -113,6 +110,7 @@ private actor MockASREngine: StreamingASREngine {
         ringBuffer: LockedPCMRingBuffer
     ) async throws -> AsyncStream<PartialTranscript> {
         activeRing = ringBuffer
+        hasActiveSession = true
         var cont: AsyncStream<PartialTranscript>.Continuation!
         let stream = AsyncStream<PartialTranscript> { c in
             cont = c
@@ -134,6 +132,7 @@ private actor MockASREngine: StreamingASREngine {
         if let ring = activeRing {
             samplesSeenAtFinish = ring.availableSamples
         }
+        hasActiveSession = false
         activeContinuation?.finish()
         activeContinuation = nil
         if throwOnFinish {
@@ -144,6 +143,7 @@ private actor MockASREngine: StreamingASREngine {
 
     func cancelSession(id: UInt64) async {
         cancelCount += 1
+        hasActiveSession = false
         activeContinuation?.finish()
         activeContinuation = nil
     }
@@ -165,18 +165,32 @@ final class DictationCoordinatorTests: XCTestCase {
     private func makeTiming() -> CoordinatorTiming {
         CoordinatorTiming(
             shortcutGuardMs: 30,
-            lateShortcutMs: 250,
+            lateShortcutMs: 400,
             safetyCapSeconds: 600,
             safetyWarningSeconds: 570,
             watchdogIntervalMs: 40,
             warmFlushDeadlineMs: 150,
             coldFlushDeadlineMs: 250,
-            copiedToastMs: 80,
-            emptyToastMs: 80,
-            errorToastMs: 80,
-            permissionToastMs: 80,
+            copiedToastMs: 250,
+            emptyToastMs: 250,
+            errorToastMs: 250,
+            permissionToastMs: 250,
             idleUnloadSeconds: 0
         )
+    }
+
+    private func waitUntil(
+        timeoutMs: UInt64 = 1_500,
+        _ condition: () async -> Bool
+    ) async -> Bool {
+        let deadline = ContinuousClock.now + .milliseconds(Int64(timeoutMs))
+        while ContinuousClock.now < deadline {
+            if await condition() {
+                return true
+            }
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+        return await condition()
     }
 
     func testFastTapInsideGuardNeverOpensMicOrWarmsModel() async throws {
@@ -223,31 +237,30 @@ final class DictationCoordinatorTests: XCTestCase {
         )
 
         await coord.handle(.pttDown)
-        try await Task.sleep(nanoseconds: 60_000_000)
-        let recPhase = await coord.phase
-        XCTAssertEqual(recPhase, .recording)
+        let started = await waitUntil { await coord.phase == .recording && (await engine.hasActiveSession) }
+        XCTAssertTrue(started)
 
         await coord.handle(.pttUp)
-        try await Task.sleep(nanoseconds: 40_000_000)
+        let copied = await waitUntil { await coord.phase == .copiedToast }
+        XCTAssertTrue(copied)
 
-        let toastPhase = await coord.phase
-        XCTAssertEqual(toastPhase, .copiedToast)
         let seenDuringFinish = await engine.samplesSeenAtFinish
         XCTAssertGreaterThan(seenDuringFinish, 0, "Ring buffer must remain intact until Finalizing drains it.")
         XCTAssertEqual(coord.ringBuffer.availableSamples, 0, "Ring buffer must be wiped after Finalizing completes.")
 
-        XCTAssertEqual(clipboard.allWrites.count, 1)
-        XCTAssertEqual(clipboard.allWrites[0].0, "Ship KeyStream today.")
-        XCTAssertEqual(clipboard.allWrites[0].1, ClipboardWriteOptions(localOnly: true, concealed: false))
+        let writes = clipboard.allWrites
+        XCTAssertEqual(writes.count, 1)
+        XCTAssertEqual(writes.first?.0, "Ship KeyStream today.")
+        XCTAssertEqual(writes.first?.1, ClipboardWriteOptions(localOnly: true, concealed: false))
 
         let hist = await coord.history.allEntries()
         XCTAssertEqual(hist.count, 1)
-        XCTAssertEqual(hist[0].text, "Ship KeyStream today.")
-
-        // Re-copy via history entry works explicitly.
-        let recopied = await coord.copyHistoryEntry(id: hist[0].id)
-        XCTAssertTrue(recopied)
-        XCTAssertEqual(clipboard.allWrites.count, 2)
+        if let entry = hist.first {
+            XCTAssertEqual(entry.text, "Ship KeyStream today.")
+            let recopied = await coord.copyHistoryEntry(id: entry.id)
+            XCTAssertTrue(recopied)
+            XCTAssertEqual(clipboard.allWrites.count, 2)
+        }
     }
 
     func testEscapeCancelLeavesClipboardUntouched() async throws {
@@ -264,7 +277,8 @@ final class DictationCoordinatorTests: XCTestCase {
         )
 
         await coord.handle(.pttDown)
-        try await Task.sleep(nanoseconds: 60_000_000)
+        let recording = await waitUntil { await coord.phase == .recording }
+        XCTAssertTrue(recording)
         await coord.handle(.escDown)
 
         let phase = await coord.phase
@@ -290,7 +304,8 @@ final class DictationCoordinatorTests: XCTestCase {
 
         // 1. Late shortcut before any text -> cancels silently
         await coord.handle(.pttDown)
-        try await Task.sleep(nanoseconds: 55_000_000)
+        let rec1 = await waitUntil { await coord.phase == .recording }
+        XCTAssertTrue(rec1)
         await coord.handle(.mouseDown)
         let phaseAfterLateClick = await coord.phase
         XCTAssertEqual(phaseAfterLateClick, .idle)
@@ -298,10 +313,18 @@ final class DictationCoordinatorTests: XCTestCase {
 
         // 2. Stray keypress AFTER speech has started -> ignored, dictation continues
         await coord.handle(.pttDown)
-        try await Task.sleep(nanoseconds: 55_000_000)
+        let rec2 = await waitUntil { await coord.phase == .recording && (await engine.hasActiveSession) }
+        XCTAssertTrue(rec2)
         let sid = await coord.activeSessionID
         await engine.emitPartial(PartialTranscript(sessionID: sid, confirmedText: "Keep going", volatileText: ""))
-        try await Task.sleep(nanoseconds: 25_000_000)
+        let gotText = await waitUntil {
+            if case let .listening(confirmed, _, _, _) = await coord.currentHUD {
+                return confirmed == "Keep going"
+            }
+            return false
+        }
+        XCTAssertTrue(gotText)
+
         await coord.handle(.otherKeyDown)
         let stillRecording = await coord.phase
         XCTAssertEqual(stillRecording, .recording)
@@ -309,7 +332,7 @@ final class DictationCoordinatorTests: XCTestCase {
 
     func testFlushTimeoutWithNoTextShowsErrorNotEmpty() async throws {
         let engine = MockASREngine()
-        await engine.setFinishDelayMs(500) // Exceeds 150ms warm flush deadline
+        await engine.setFinishDelayMs(600) // Exceeds 150ms warm flush deadline
         let audio = MockAudioCapture()
         let clipboard = MockClipboard()
         let coord = DictationCoordinator(
@@ -322,20 +345,20 @@ final class DictationCoordinatorTests: XCTestCase {
         )
 
         await coord.handle(.pttDown)
-        try await Task.sleep(nanoseconds: 55_000_000)
+        let rec = await waitUntil { await coord.phase == .recording && (await engine.hasActiveSession) }
+        XCTAssertTrue(rec)
         await coord.handle(.pttUp)
-        try await Task.sleep(nanoseconds: 220_000_000)
 
-        let phase = await coord.phase
+        let errored = await waitUntil { await coord.phase == .errorToast }
+        XCTAssertTrue(errored)
         let hud = await coord.currentHUD
-        XCTAssertEqual(phase, .errorToast)
         XCTAssertEqual(hud, .error(message: "Transcription timed out"))
         XCTAssertTrue(clipboard.allWrites.isEmpty)
     }
 
     func testFlushTimeoutWithSalvageableTextCommitsPartial() async throws {
         let engine = MockASREngine()
-        await engine.setFinishDelayMs(500)
+        await engine.setFinishDelayMs(600)
         let audio = MockAudioCapture()
         let clipboard = MockClipboard()
         let coord = DictationCoordinator(
@@ -348,17 +371,23 @@ final class DictationCoordinatorTests: XCTestCase {
         )
 
         await coord.handle(.pttDown)
-        try await Task.sleep(nanoseconds: 55_000_000)
+        let rec = await waitUntil { await coord.phase == .recording && (await engine.hasActiveSession) }
+        XCTAssertTrue(rec)
         let sid = await coord.activeSessionID
         await engine.emitPartial(PartialTranscript(sessionID: sid, confirmedText: "Partial", volatileText: "text"))
-        try await Task.sleep(nanoseconds: 25_000_000)
-        await coord.handle(.pttUp)
-        try await Task.sleep(nanoseconds: 220_000_000)
+        let gotPartial = await waitUntil {
+            if case let .listening(c, v, _, _) = await coord.currentHUD {
+                return c == "Partial" && v == "text"
+            }
+            return false
+        }
+        XCTAssertTrue(gotPartial)
 
-        let phase = await coord.phase
-        XCTAssertEqual(phase, .copiedToast)
+        await coord.handle(.pttUp)
+        let copied = await waitUntil { await coord.phase == .copiedToast }
+        XCTAssertTrue(copied)
         XCTAssertEqual(clipboard.allWrites.count, 1)
-        XCTAssertEqual(clipboard.allWrites[0].0, "Partial text")
+        XCTAssertEqual(clipboard.allWrites.first?.0, "Partial text")
     }
 
     func testWatchdogRecoversMissedKeyUp() async throws {
@@ -377,16 +406,14 @@ final class DictationCoordinatorTests: XCTestCase {
         )
 
         await coord.handle(.pttDown)
-        try await Task.sleep(nanoseconds: 55_000_000)
-        let recPhase = await coord.phase
-        XCTAssertEqual(recPhase, .recording)
+        let rec = await waitUntil { await coord.phase == .recording && (await engine.hasActiveSession) }
+        XCTAssertTrue(rec)
 
         // Simulate physical release without CGEventTap delivering pttUp
         poller.setPressed(false)
-        try await Task.sleep(nanoseconds: 120_000_000)
-
-        XCTAssertEqual(clipboard.allWrites.count, 1)
-        XCTAssertEqual(clipboard.allWrites[0].0, "Recovered release")
+        let copied = await waitUntil { !clipboard.allWrites.isEmpty }
+        XCTAssertTrue(copied)
+        XCTAssertEqual(clipboard.allWrites.first?.0, "Recovered release")
     }
 
     func testSilenceOnlyPreservesClipboardAndShowsEmptyToast() async throws {
@@ -404,12 +431,12 @@ final class DictationCoordinatorTests: XCTestCase {
         )
 
         await coord.handle(.pttDown)
-        try await Task.sleep(nanoseconds: 55_000_000)
+        let rec = await waitUntil { await coord.phase == .recording && (await engine.hasActiveSession) }
+        XCTAssertTrue(rec)
         await coord.handle(.pttUp)
-        try await Task.sleep(nanoseconds: 40_000_000)
 
-        let emptyPhase = await coord.phase
-        XCTAssertEqual(emptyPhase, .emptyToast)
+        let empty = await waitUntil { await coord.phase == .emptyToast }
+        XCTAssertTrue(empty)
         XCTAssertTrue(clipboard.allWrites.isEmpty)
     }
 
@@ -428,11 +455,9 @@ final class DictationCoordinatorTests: XCTestCase {
         )
 
         await coord.handle(.pttDown)
-        try await Task.sleep(nanoseconds: 55_000_000)
-
-        let permPhase = await coord.phase
+        let perm = await waitUntil { await coord.phase == .permissionToast }
+        XCTAssertTrue(perm)
         let startCount = await audio.startCount
-        XCTAssertEqual(permPhase, .permissionToast)
         XCTAssertEqual(startCount, 0)
         XCTAssertTrue(clipboard.allWrites.isEmpty)
     }
@@ -451,7 +476,8 @@ final class DictationCoordinatorTests: XCTestCase {
         )
 
         await coord.handle(.pttDown)
-        try await Task.sleep(nanoseconds: 55_000_000)
+        let rec = await waitUntil { await coord.phase == .recording }
+        XCTAssertTrue(rec)
         await coord.handleWillSleep()
 
         let sleepPhase = await coord.phase

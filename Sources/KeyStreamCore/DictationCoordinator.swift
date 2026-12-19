@@ -347,22 +347,29 @@ public actor DictationCoordinator {
     }
 
     private func runRecordingPipeline(sessionID: UInt64, needsWarmUp: Bool) async {
-        guard sessionID == activeSessionID, phase == .recording else { return }
+        guard sessionID == activeSessionID, phase == .recording || phase == .finalizing else { return }
 
-        do {
-            try await audioCapture.startCapture(into: ringBuffer) { [weak self] audioEvent in
-                Task { [weak self] in
-                    await self?.handleAudioEvent(audioEvent, sessionID: sessionID)
+        if phase == .recording {
+            do {
+                try await audioCapture.startCapture(into: ringBuffer) { [weak self] audioEvent in
+                    Task { [weak self] in
+                        await self?.handleAudioEvent(audioEvent, sessionID: sessionID)
+                    }
                 }
+            } catch {
+                guard sessionID == activeSessionID, phase == .recording else { return }
+                await failSession(sessionID: sessionID, message: "Microphone unavailable")
+                return
             }
-        } catch {
-            guard sessionID == activeSessionID, phase == .recording else { return }
-            await failSession(sessionID: sessionID, message: "Microphone unavailable")
-            return
+
+            if sessionID != activeSessionID || phase != .recording {
+                await audioCapture.stopCapture()
+            }
         }
 
-        guard sessionID == activeSessionID, phase == .recording else {
-            await audioCapture.stopCapture()
+        // Allow engine warm-up & session creation to complete even if user already released into Finalizing,
+        // so audio buffered in ringBuffer drains cleanly before finishSession().
+        guard sessionID == activeSessionID, phase == .recording || phase == .finalizing else {
             return
         }
 
@@ -370,15 +377,15 @@ public actor DictationCoordinator {
             if needsWarmUp {
                 try await engine.warmUp()
             }
-            guard sessionID == activeSessionID, phase == .recording else { return }
+            guard sessionID == activeSessionID, phase == .recording || phase == .finalizing else { return }
 
             let stream = try await engine.beginSession(id: sessionID, ringBuffer: ringBuffer)
-            guard sessionID == activeSessionID, phase == .recording else {
+            guard sessionID == activeSessionID, phase == .recording || phase == .finalizing else {
                 await engine.cancelSession(id: sessionID)
                 return
             }
 
-            if case .waking = currentHUD {
+            if phase == .recording, case .waking = currentHUD {
                 setHUD(.listening(
                     confirmedText: confirmedText,
                     volatileText: volatileText,
@@ -396,7 +403,7 @@ public actor DictationCoordinator {
                 }
             }
         } catch {
-            guard sessionID == activeSessionID, phase == .recording else { return }
+            guard sessionID == activeSessionID, phase == .recording || phase == .finalizing else { return }
             await failSession(sessionID: sessionID, message: "Speech engine error — reset")
         }
     }
