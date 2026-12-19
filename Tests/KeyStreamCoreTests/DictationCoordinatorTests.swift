@@ -378,7 +378,8 @@ final class DictationCoordinatorTests: XCTestCase {
 
         await coord.handle(.pttDown)
         try await Task.sleep(nanoseconds: 55_000_000)
-        XCTAssertEqual(await coord.phase, .recording)
+        let recPhase = await coord.phase
+        XCTAssertEqual(recPhase, .recording)
 
         // Simulate physical release without CGEventTap delivering pttUp
         poller.setPressed(false)
@@ -407,7 +408,8 @@ final class DictationCoordinatorTests: XCTestCase {
         await coord.handle(.pttUp)
         try await Task.sleep(nanoseconds: 40_000_000)
 
-        XCTAssertEqual(await coord.phase, .emptyToast)
+        let emptyPhase = await coord.phase
+        XCTAssertEqual(emptyPhase, .emptyToast)
         XCTAssertTrue(clipboard.allWrites.isEmpty)
     }
 
@@ -428,8 +430,10 @@ final class DictationCoordinatorTests: XCTestCase {
         await coord.handle(.pttDown)
         try await Task.sleep(nanoseconds: 55_000_000)
 
-        XCTAssertEqual(await coord.phase, .permissionToast)
-        XCTAssertEqual(await audio.startCount, 0)
+        let permPhase = await coord.phase
+        let startCount = await audio.startCount
+        XCTAssertEqual(permPhase, .permissionToast)
+        XCTAssertEqual(startCount, 0)
         XCTAssertTrue(clipboard.allWrites.isEmpty)
     }
 
@@ -450,7 +454,8 @@ final class DictationCoordinatorTests: XCTestCase {
         try await Task.sleep(nanoseconds: 55_000_000)
         await coord.handleWillSleep()
 
-        XCTAssertEqual(await coord.phase, .idle)
+        let sleepPhase = await coord.phase
+        XCTAssertEqual(sleepPhase, .idle)
         XCTAssertTrue(clipboard.allWrites.isEmpty)
     }
 }
