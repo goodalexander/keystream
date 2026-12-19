@@ -193,6 +193,17 @@ final class DictationCoordinatorTests: XCTestCase {
         return await condition()
     }
 
+    private func waitUntilRecordingReady(
+        _ coord: DictationCoordinator,
+        _ engine: MockASREngine
+    ) async -> Bool {
+        await waitUntil {
+            let phase = await coord.phase
+            let active = await engine.hasActiveSession
+            return phase == .recording && active
+        }
+    }
+
     func testFastTapInsideGuardNeverOpensMicOrWarmsModel() async throws {
         let engine = MockASREngine()
         await engine.setLoaded(false)
@@ -237,7 +248,7 @@ final class DictationCoordinatorTests: XCTestCase {
         )
 
         await coord.handle(.pttDown)
-        let started = await waitUntil { await coord.phase == .recording && (await engine.hasActiveSession) }
+        let started = await waitUntilRecordingReady(coord, engine)
         XCTAssertTrue(started)
 
         await coord.handle(.pttUp)
@@ -313,7 +324,7 @@ final class DictationCoordinatorTests: XCTestCase {
 
         // 2. Stray keypress AFTER speech has started -> ignored, dictation continues
         await coord.handle(.pttDown)
-        let rec2 = await waitUntil { await coord.phase == .recording && (await engine.hasActiveSession) }
+        let rec2 = await waitUntilRecordingReady(coord, engine)
         XCTAssertTrue(rec2)
         let sid = await coord.activeSessionID
         await engine.emitPartial(PartialTranscript(sessionID: sid, confirmedText: "Keep going", volatileText: ""))
@@ -345,7 +356,7 @@ final class DictationCoordinatorTests: XCTestCase {
         )
 
         await coord.handle(.pttDown)
-        let rec = await waitUntil { await coord.phase == .recording && (await engine.hasActiveSession) }
+        let rec = await waitUntilRecordingReady(coord, engine)
         XCTAssertTrue(rec)
         await coord.handle(.pttUp)
 
@@ -371,7 +382,7 @@ final class DictationCoordinatorTests: XCTestCase {
         )
 
         await coord.handle(.pttDown)
-        let rec = await waitUntil { await coord.phase == .recording && (await engine.hasActiveSession) }
+        let rec = await waitUntilRecordingReady(coord, engine)
         XCTAssertTrue(rec)
         let sid = await coord.activeSessionID
         await engine.emitPartial(PartialTranscript(sessionID: sid, confirmedText: "Partial", volatileText: "text"))
@@ -406,7 +417,7 @@ final class DictationCoordinatorTests: XCTestCase {
         )
 
         await coord.handle(.pttDown)
-        let rec = await waitUntil { await coord.phase == .recording && (await engine.hasActiveSession) }
+        let rec = await waitUntilRecordingReady(coord, engine)
         XCTAssertTrue(rec)
 
         // Simulate physical release without CGEventTap delivering pttUp
@@ -431,7 +442,7 @@ final class DictationCoordinatorTests: XCTestCase {
         )
 
         await coord.handle(.pttDown)
-        let rec = await waitUntil { await coord.phase == .recording && (await engine.hasActiveSession) }
+        let rec = await waitUntilRecordingReady(coord, engine)
         XCTAssertTrue(rec)
         await coord.handle(.pttUp)
 
