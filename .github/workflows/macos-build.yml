@@ -1,0 +1,36 @@
+name: macOS Build & Test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build-and-test:
+    runs-on: macos-15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Select Xcode / Swift Toolchain
+        run: |
+          swift --version
+          xcodebuild -version
+
+      - name: Run Unit Tests
+        run: swift test --parallel
+
+      - name: Build Release App & DMG
+        run: |
+          chmod +x scripts/build-app.sh
+          ./scripts/build-app.sh
+
+      - name: Verify Code Signature
+        run: codesign --verify --deep --strict --verbose=2 dist/KeyStream.app
+
+      - name: Upload macOS DMG Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: KeyStream-macOS-arm64-dmg
+          path: dist/KeyStream-macOS-arm64.dmg
